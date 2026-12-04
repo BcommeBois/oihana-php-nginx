@@ -2,6 +2,8 @@
 
 namespace oihana\nginx\traits;
 
+use InvalidArgumentException;
+
 use oihana\commands\enums\BrewCommands;
 use oihana\commands\enums\ExitCode;
 use oihana\commands\enums\SystemCTLCommands;
@@ -81,6 +83,7 @@ trait NginxTrait
      * @return int
      *
      * @throws DirectoryException Throws if the nginx folder not exist.
+     * @throws InvalidArgumentException When the name is not a single file name.
      */
     public function nginxConfigCreate
     (
@@ -120,7 +123,7 @@ trait NginxTrait
         {
             $status = $this->system
             (
-                command : [ 'ln -s' , $fileSitesAvailable , $fileSitesEnabled ] ,
+                command : [ 'ln -s' , escapeshellarg( $fileSitesAvailable ) , escapeshellarg( $fileSitesEnabled ) ] ,
                 silent  : $silent ,
                 verbose : $verbose ,
                 sudo    : true
@@ -151,6 +154,7 @@ trait NginxTrait
      *
      * @throws DirectoryException Throws if the nginx folder not exist.
      * @throws FileException
+     * @throws InvalidArgumentException When the name is not a single file name.
      */
     public function nginxConfigDelete
     (
@@ -218,6 +222,7 @@ trait NginxTrait
      * @return bool True if the file (and optionally the symlink) exists.
      *
      * @throws DirectoryException
+     * @throws InvalidArgumentException When the name is not a single file name.
      */
     public function nginxConfigExists( string $fileName, array|NginxOptions|null $options = null, bool $checkSymlink = false): bool
     {
@@ -409,9 +414,22 @@ trait NginxTrait
      * }
      *
      * @throws DirectoryException
+     * @throws InvalidArgumentException When the name is not a single file name.
      */
     protected function resolveNginxFilePaths( string $fileName, array|NginxOptions|null $options = null ): array
     {
+        // A single file name, or the file is written, or deleted, as root wherever the name leads:
+        // a `/` makes a directory under sites-available, a `..` leaves it.
+
+        if( $fileName === '' || $fileName === '.' || $fileName === '..' || str_contains( $fileName , '/' ) )
+        {
+            throw new InvalidArgumentException( sprintf
+            (
+                'The nginx config file name "%s" is not a single file name: it may not be empty, "." or "..", nor hold a "/".' ,
+                $fileName
+            ) ) ;
+        }
+
         $nginxOptions = NginxOptions::resolve( $this->nginxOptions, options: $options ) ;
 
         $dirSitesAvailable = $nginxOptions->getSiteAvailableDirectory();

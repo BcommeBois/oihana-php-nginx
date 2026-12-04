@@ -10,6 +10,8 @@ use oihana\files\exceptions\DirectoryException;
 use oihana\nginx\options\NginxOptions;
 use oihana\nginx\traits\NginxTrait;
 
+use InvalidArgumentException;
+
 use PHPUnit\Framework\Attributes\CoversTrait;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -85,11 +87,33 @@ final class NginxTraitTest extends TestCase
         (
             [
                 [ 'makeFile' , $this->available( 'example.com' ) , 'server {}' , true ] ,
-                [ 'system' , [ 'ln -s' , $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ] , null , true ] ,
+                [ 'system' , [ 'ln -s' , escapeshellarg( $this->available( 'example.com' ) ) , escapeshellarg( $this->enabled( 'example.com' ) ) ] , null , true ] ,
             ] ,
             $this->nginx->calls
         ) ;
         $this->assertSame( [] , $this->nginx->messages , 'Not verbose: nothing to say.' ) ;
+    }
+
+    /**
+     * A `;` in the name ended the line, and the rest ran as root: read by the shell, the line holds
+     * the two paths and nothing more.
+     *
+     * @throws DirectoryException
+     */
+    public function testCreateHandsTheShellTwoPathsWhateverTheName() :void
+    {
+        $name = 'x;touch y $(id) `id`' ;
+
+        $this->nginx->nginxConfigCreate( $name , 'server {}' ) ;
+
+        $line   = implode( ' ' , $this->nginx->calls[ 1 ][ 1 ] ) ;
+        $output = shell_exec( 'for a in ' . $line . ' ; do printf "%s\0" "$a" ; done' ) ;
+
+        $this->assertSame
+        (
+            [ 'ln' , '-s' , $this->available( $name ) , $this->enabled( $name ) ] ,
+            array_values( array_filter( explode( "\0" , (string) $output ) , fn( string $word ) => $word !== '' ) )
+        ) ;
     }
 
     /**
@@ -309,6 +333,58 @@ final class NginxTraitTest extends TestCase
         $this->expectException( DirectoryException::class ) ;
 
         $this->nginx->nginxConfigDelete( 'example.com' ) ;
+    }
+
+    // --------------------------------------------------------------------------- the file name
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function notOneFileNameProvider() :array
+    {
+        $cases = [] ;
+
+        foreach( [ 'nginxConfigCreate' , 'nginxConfigDelete' , 'nginxConfigExists' ] as $method )
+        {
+            foreach( [ 'empty' => '' , 'dot' => '.' , 'dot dot' => '..' , 'a slash' => 'a/b' , 'a way out' => '../../etc/x' ] as $what => $name )
+            {
+                $cases[ $method . ', ' . $what ] = [ $method , $name ] ;
+            }
+        }
+
+        return $cases ;
+    }
+
+    /**
+     * A `/` made a directory under sites-available, and a `..` would leave it: the file was written,
+     * or deleted, as root wherever the name led. Refused before anything is asked for.
+     */
+    #[DataProvider('notOneFileNameProvider')]
+    public function testANameThatIsNotOneFileNameIsRefused( string $method , string $name ) :void
+    {
+        try
+        {
+            $this->nginx->$method( $name ) ;
+        }
+        catch( InvalidArgumentException $exception )
+        {
+            $this->assertStringContainsString( sprintf( '"%s" is not a single file name' , $name ) , $exception->getMessage() ) ;
+        }
+
+        $this->assertTrue( isset( $exception ) , $method . ' took "' . $name . '".' ) ;
+        $this->assertSame( [] , $this->nginx->calls , 'Something was asked for.' ) ;
+        $this->assertSame( [ '.' , '..' ] , scandir( $this->root . '/sites-available' ) ) ;
+        $this->assertSame( [ '.' , '..' ] , scandir( $this->root . '/sites-enabled' ) ) ;
+    }
+
+    /**
+     * A dot inside the name, as in every vhost of a domain, is one file name.
+     *
+     * @throws DirectoryException
+     */
+    public function testANameWithDotsIsOneFileName() :void
+    {
+        $this->assertFalse( $this->nginx->nginxConfigExists( 'shop.example.com..www' ) ) ;
     }
 
     // --------------------------------------------------------------------------- nginxTest

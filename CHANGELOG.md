@@ -65,6 +65,16 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`nginxConfigCreate()` hands the shell its link between single quotes.** The vhost was enabled by
+  `ln -s <file> <link>` with both paths pasted as they were: measured on a test machine, a `;` in
+  the file name ended the line, and the rest of the name ran as root. Read by the shell, the line
+  now holds the two paths and nothing more, as the lines of `makeFile()` and `deleteFile()` already
+  did.
+- **A config file name is a single file name.** `nginxConfigCreate()`, `nginxConfigDelete()` and
+  `nginxConfigExists()` refuse a name that is empty, `.`, `..` or holds a `/`, with an
+  `InvalidArgumentException` naming it, before anything is asked for. A `/` made a directory under
+  `sites-available` and wrote the file in it; a `..` would have written, or deleted, as root outside
+  `sites-available` and `sites-enabled`.
 - **`redirectBlock()` can send visitors to `http`.** The scheme was written into the emitted line
   and could not be asked for, so every generated block redirected to `https` whether or not
   anything served it. On a site with no certificate the redirection pointed at an endpoint

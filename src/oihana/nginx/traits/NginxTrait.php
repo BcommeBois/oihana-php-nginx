@@ -3,6 +3,7 @@
 namespace oihana\nginx\traits;
 
 use InvalidArgumentException;
+use RuntimeException;
 
 use oihana\commands\enums\BrewCommands;
 use oihana\commands\enums\ExitCode;
@@ -80,10 +81,11 @@ trait NginxTrait
      * @param array|NginxOptions|null $options Optional install options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
      * @param bool $verbose If true, outputs command execution feedback.
      * @param bool $silent If true, suppresses command output entirely.
-     * @return int
+     * @return int ExitCode::SUCCESS (0): a failure throws instead.
      *
      * @throws DirectoryException Throws if the nginx folder not exist.
      * @throws InvalidArgumentException When the name is not a single file name.
+     * @throws RuntimeException When the file or the link cannot be written: the shell's code is the exception's.
      */
     public function nginxConfigCreate
     (
@@ -99,7 +101,9 @@ trait NginxTrait
         $fileSitesAvailable = $paths[ static::FILE_SITES_AVAILABLE ] ;
         $fileSitesEnabled   = $paths[ static::FILE_SITES_ENABLED   ] ;
 
-        $status = $this->makeFile
+        // A file that cannot be written throws here: no link is made to it.
+
+        $this->makeFile
         (
             filePath : $fileSitesAvailable ,
             content  : $content ,
@@ -109,21 +113,14 @@ trait NginxTrait
 
         if( $verbose )
         {
-            if( $status == ExitCode::SUCCESS )
-            {
-                $this->info( sprintf( '[✓] The nginx config file "%s" is created.' , $fileSitesAvailable ) ) ;
-            }
-            else
-            {
-                $this->warning( sprintf( '[!] Failed to create the nginx config file : %s' , $fileSitesAvailable ) ) ;
-            }
+            $this->info( sprintf( '[✓] The nginx config file "%s" is created.' , $fileSitesAvailable ) ) ;
         }
 
         $linked = is_link( $fileSitesEnabled ) ;
 
         if( !$linked )
         {
-            $status = $this->system
+            $this->system
             (
                 command : [ 'ln -s' , escapeshellarg( $fileSitesAvailable ) , escapeshellarg( $fileSitesEnabled ) ] ,
                 silent  : $silent ,
@@ -134,21 +131,14 @@ trait NginxTrait
 
         if( $verbose )
         {
-            if( $linked ) // nothing was asked of the link: $status is still the file's
-            {
-                $this->info( sprintf( '[✓] The nginx config symlink "%s" is already in place.' , $fileSitesEnabled ) ) ;
-            }
-            elseif( $status == ExitCode::SUCCESS )
-            {
-                $this->info( sprintf( '[✓] The nginx config symlink "%s" is created.' , $fileSitesEnabled ) ) ;
-            }
-            else
-            {
-                $this->warning( sprintf( '[!] Failed to create the nginx config symlink : %s' , $fileSitesEnabled ) ) ;
-            }
+            $this->info( sprintf
+            (
+                $linked ? '[✓] The nginx config symlink "%s" is already in place.' : '[✓] The nginx config symlink "%s" is created.' ,
+                $fileSitesEnabled
+            ) ) ;
         }
 
-        return $status  ;
+        return ExitCode::SUCCESS ;
     }
 
     /**
@@ -156,11 +146,12 @@ trait NginxTrait
      * @param string $fileName The name of the config file.
      * @param array|NginxOptions|null $options Optional install options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
      * @param bool $verbose If true, outputs command execution feedback.
-     * @return int
+     * @return int ExitCode::SUCCESS (0): a failure throws instead.
      *
      * @throws DirectoryException Throws if the nginx folder not exist.
      * @throws FileException
      * @throws InvalidArgumentException When the name is not a single file name.
+     * @throws RuntimeException When the file or the link cannot be removed: the shell's code is the exception's.
      */
     public function nginxConfigDelete
     (
@@ -174,7 +165,9 @@ trait NginxTrait
         $fileSitesAvailable = $paths[ static::FILE_SITES_AVAILABLE ] ;
         $fileSitesEnabled   = $paths[ static::FILE_SITES_ENABLED   ] ;
 
-        $status = $this->deleteFile
+        // A file that cannot be removed throws here: its link is left as it is.
+
+        $this->deleteFile
         (
             filePath : $fileSitesAvailable ,
             verbose  : $verbose ,
@@ -183,21 +176,14 @@ trait NginxTrait
 
         if( $verbose )
         {
-            if( $status == ExitCode::SUCCESS )
-            {
-                $this->info( sprintf( '[✓] The nginx config file "%s" is removed.' , $fileSitesAvailable ) ) ;
-            }
-            else
-            {
-                $this->warning( sprintf( '[!] Failed to remove the nginx config file : %s' , $fileSitesAvailable ) ) ;
-            }
+            $this->info( sprintf( '[✓] The nginx config file "%s" is removed.' , $fileSitesAvailable ) ) ;
         }
 
         $linked = is_link( $fileSitesEnabled ) ;
 
         if( $linked )
         {
-            $status = $this->deleteFile
+            $this->deleteFile
             (
                 filePath : $fileSitesEnabled ,
                 verbose  : $verbose ,
@@ -207,21 +193,14 @@ trait NginxTrait
 
         if( $verbose )
         {
-            if( !$linked ) // nothing was asked of the link: $status is still the file's
-            {
-                $this->info( sprintf( '[✓] There is no nginx config symlink "%s" to remove.' , $fileSitesEnabled ) ) ;
-            }
-            elseif( $status == ExitCode::SUCCESS )
-            {
-                $this->info( sprintf( '[✓] The nginx config symlink "%s" is removed.' , $fileSitesEnabled ) ) ;
-            }
-            else
-            {
-                $this->warning( sprintf( '[!] Failed to remove the nginx config symlink : %s' , $fileSitesEnabled ) ) ;
-            }
+            $this->info( sprintf
+            (
+                $linked ? '[✓] The nginx config symlink "%s" is removed.' : '[✓] There is no nginx config symlink "%s" to remove.' ,
+                $fileSitesEnabled
+            ) ) ;
         }
 
-        return $status  ;
+        return ExitCode::SUCCESS ;
     }
 
     /**
@@ -262,7 +241,9 @@ trait NginxTrait
      * @param array|NginxOptions|null $options
      * @param bool $verbose
      * @param bool $silent
-     * @return int
+     * @return int ExitCode::SUCCESS (0): a failure throws instead.
+     *
+     * @throws RuntimeException When a command fails: the shell's code is the exception's.
      */
     public function nginxReload
     (
@@ -292,7 +273,9 @@ trait NginxTrait
      * @param array|NginxOptions|null $options
      * @param bool $verbose
      * @param bool $silent
-     * @return int
+     * @return int ExitCode::SUCCESS (0): a failure throws instead.
+     *
+     * @throws RuntimeException When a command fails: the shell's code is the exception's.
      */
     public function nginxRestart
     (
@@ -321,7 +304,9 @@ trait NginxTrait
      * @param array|NginxOptions|null $options
      * @param bool $verbose
      * @param bool $silent
-     * @return int
+     * @return int ExitCode::SUCCESS (0): a failure throws instead.
+     *
+     * @throws RuntimeException When a command fails: the shell's code is the exception's.
      */
     public function nginxStart
     (
@@ -350,7 +335,9 @@ trait NginxTrait
      * @param array|NginxOptions|null $options
      * @param bool $verbose
      * @param bool $silent
-     * @return int
+     * @return int ExitCode::SUCCESS (0): a failure throws instead.
+     *
+     * @throws RuntimeException When a command fails: the shell's code is the exception's.
      */
     public function nginxStop
     (
@@ -384,7 +371,10 @@ trait NginxTrait
      * @param bool                    $verbose If true, outputs command execution feedback.
      * @param bool                    $silent  If true, suppresses command output entirely.
      *
-     * @return int Returns the exit status of the system command (0 for success).
+     * @return int ExitCode::SUCCESS (0) when nginx accepts its configuration.
+     *
+     * @throws RuntimeException When nginx refuses its configuration: the exception's code is
+     *                          `nginx -t`'s. Catch it to read a refusal as an answer.
      */
     public function nginxTest
     (

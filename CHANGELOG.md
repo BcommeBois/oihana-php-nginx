@@ -71,12 +71,22 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **The link messages say what happened to the link.** With `verbose`, `nginxConfigCreate()` said
   `The nginx config symlink "…" is created.` when the link was already there and nothing was
-  created; it was repeating the result of writing the file, so a file that could not be written
-  read as a link that could not be created. `nginxConfigDelete()` did the same when there was no
-  link: `… is removed.`, or a failure to remove it. They now say
+  created: it was repeating the result of writing the file. `nginxConfigDelete()` did the same
+  when there was no link: `… is removed.` They now say
   `The nginx config symlink "…" is already in place.` and
   `There is no nginx config symlink "…" to remove.` The other messages, the commands asked for and
   the code returned are the same.
+- **A failure is said to be an exception, and the messages that could never show are gone.**
+  `system()` and `makeFile()` of `oihana/php-commands` throw a `RuntimeException`, carrying the
+  shell's code, as soon as a command fails: the methods of `NginxTrait` return 0 or throw, never
+  another code. Yet `nginxConfigCreate()` and `nginxConfigDelete()` read the code to print four
+  `[!] Failed to …` warnings that could never show, and `nginxTest()` said it returned nginx's exit
+  status. The warnings are gone; the seven methods that run a command say `@throws
+  RuntimeException`, and that the code they return is always 0. What they do is the same: a file
+  that cannot be written throws before its link is made, a file that cannot be removed throws
+  before its link is touched. The test recorder now throws for a failure, as the real `system()`
+  does, where it returned the code; the six tests that leaned on a returned code read the exception
+  instead, and the four service commands have one more case each.
 - **`nginxConfigCreate()` hands the shell its link between single quotes.** The vhost was enabled by
   `ln -s <file> <link>` with both paths pasted as they were: measured on a test machine, a `;` in
   the file name ended the line, and the rest of the name ran as root. Read by the shell, the line

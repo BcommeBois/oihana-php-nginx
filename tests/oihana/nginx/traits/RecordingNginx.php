@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace tests\oihana\nginx\traits ;
 
+use RuntimeException;
 use Stringable;
 
 use oihana\commands\options\CommandOptions;
@@ -13,8 +14,9 @@ use oihana\nginx\traits\NginxTrait;
  * Uses NginxTrait with the five methods that reach the machine replaced by recorders.
  *
  * `system()`, `makeFile()` and `deleteFile()` run nothing: they note what they were asked, and
- * answer with the next code of `$codes` (success when it is empty). `info()` and `warning()` note
- * the messages. So the trait can be tested without nginx, without sudo, and without writing
+ * take the next code of `$codes` (success when it is empty). A code other than 0 throws a
+ * `RuntimeException` carrying it, as the real `system()` does: a failed command never comes back
+ * as a code. `info()` and `warning()` note the messages. So the trait can be tested without nginx, without sudo, and without writing
  * anything outside the directories a test gives it.
  */
 final class RecordingNginx
@@ -29,7 +31,7 @@ final class RecordingNginx
     public array $calls = [] ;
 
     /**
-     * The codes the next calls answer with, first in first out.
+     * The codes of the next calls, first in first out; one other than 0 throws.
      * @var list<int>
      */
     public array $codes = [] ;
@@ -103,6 +105,13 @@ final class RecordingNginx
 
     private function nextCode() :int
     {
-        return array_shift( $this->codes ) ?? 0 ;
+        $code = array_shift( $this->codes ) ?? 0 ;
+
+        if( $code !== 0 )
+        {
+            throw new RuntimeException( 'The recorded command failed.' , $code ) ;
+        }
+
+        return $code ;
     }
 }

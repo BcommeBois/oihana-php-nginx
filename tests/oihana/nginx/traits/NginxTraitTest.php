@@ -11,6 +11,7 @@ use oihana\nginx\options\NginxOptions;
 use oihana\nginx\traits\NginxTrait;
 
 use InvalidArgumentException;
+use RuntimeException;
 
 use PHPUnit\Framework\Attributes\CoversTrait;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -149,20 +150,32 @@ final class NginxTraitTest extends TestCase
     /**
      * @throws DirectoryException
      */
-    public function testCreateSaysWhatFailed() :void
+    public function testCreateMakesNoLinkToAFileItCouldNotWrite() :void
     {
-        $this->nginx->codes = [ 1 , 2 ] ;
+        $this->nginx->codes = [ 1 ] ;
 
-        $status = $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , verbose : true ) ;
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , verbose : true ) ) ;
 
-        $this->assertSame( 2 , $status , 'The link\'s code is the one returned.' ) ;
+        $this->assertSame( 1 , $thrown->getCode() ) ;
+        $this->assertSame( [ [ 'makeFile' , $this->available( 'example.com' ) , 'server {}' , true ] ] , $this->nginx->calls , 'No link was asked for.' ) ;
+        $this->assertSame( [] , $this->nginx->messages ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testCreatePassesALinkThatFailsOn() :void
+    {
+        $this->nginx->codes = [ 0 , 2 ] ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , verbose : true ) ) ;
+
+        $this->assertSame( 2 , $thrown->getCode() ) ;
         $this->assertSame
         (
-            [
-                [ 'warning' , sprintf( '[!] Failed to create the nginx config file : %s' , $this->available( 'example.com' ) ) ] ,
-                [ 'warning' , sprintf( '[!] Failed to create the nginx config symlink : %s' , $this->enabled( 'example.com' ) ) ] ,
-            ] ,
-            $this->nginx->messages
+            [ [ 'info' , sprintf( '[✓] The nginx config file "%s" is created.' , $this->available( 'example.com' ) ) ] ] ,
+            $this->nginx->messages ,
+            'Nothing is said of a link that was not made.'
         ) ;
     }
 
@@ -190,24 +203,17 @@ final class NginxTraitTest extends TestCase
     /**
      * @throws DirectoryException
      */
-    public function testCreateDoesNotBlameALinkAlreadyThereForTheFile() :void
+    public function testCreateSaysNothingOfALinkAlreadyThereWhenTheFileFails() :void
     {
         touch( $this->available( 'example.com' ) ) ;
         symlink( $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ) ;
 
         $this->nginx->codes = [ 1 ] ;
 
-        $status = $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , verbose : true ) ;
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , verbose : true ) ) ;
 
-        $this->assertSame( 1 , $status , 'The file\'s code is the one returned.' ) ;
-        $this->assertSame
-        (
-            [
-                [ 'warning' , sprintf( '[!] Failed to create the nginx config file : %s' , $this->available( 'example.com' ) ) ] ,
-                [ 'info'    , sprintf( '[✓] The nginx config symlink "%s" is already in place.' , $this->enabled( 'example.com' ) ) ] ,
-            ] ,
-            $this->nginx->messages
-        ) ;
+        $this->assertSame( 1 , $thrown->getCode() ) ;
+        $this->assertSame( [] , $this->nginx->messages ) ;
     }
 
     /**
@@ -351,22 +357,36 @@ final class NginxTraitTest extends TestCase
     /**
      * @throws DirectoryException
      */
-    public function testDeleteSaysWhatFailed() :void
+    public function testDeleteLeavesTheLinkOfAFileItCouldNotRemove() :void
     {
         symlink( $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ) ;
 
-        $this->nginx->codes = [ 1 , 3 ] ;
+        $this->nginx->codes = [ 1 ] ;
 
-        $status = $this->nginx->nginxConfigDelete( 'example.com' , verbose : true ) ;
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigDelete( 'example.com' , verbose : true ) ) ;
 
-        $this->assertSame( 3 , $status , 'The link\'s code is the one returned.' ) ;
+        $this->assertSame( 1 , $thrown->getCode() ) ;
+        $this->assertSame( [ [ 'deleteFile' , $this->available( 'example.com' ) , true ] ] , $this->nginx->calls , 'The link was not asked to go.' ) ;
+        $this->assertSame( [] , $this->nginx->messages ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testDeletePassesALinkThatFailsOn() :void
+    {
+        symlink( $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ) ;
+
+        $this->nginx->codes = [ 0 , 3 ] ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigDelete( 'example.com' , verbose : true ) ) ;
+
+        $this->assertSame( 3 , $thrown->getCode() ) ;
         $this->assertSame
         (
-            [
-                [ 'warning' , sprintf( '[!] Failed to remove the nginx config file : %s' , $this->available( 'example.com' ) ) ] ,
-                [ 'warning' , sprintf( '[!] Failed to remove the nginx config symlink : %s' , $this->enabled( 'example.com' ) ) ] ,
-            ] ,
-            $this->nginx->messages
+            [ [ 'info' , sprintf( '[✓] The nginx config file "%s" is removed.' , $this->available( 'example.com' ) ) ] ] ,
+            $this->nginx->messages ,
+            'Nothing is said of a link that was not removed.'
         ) ;
     }
 
@@ -393,23 +413,16 @@ final class NginxTraitTest extends TestCase
     /**
      * @throws DirectoryException
      */
-    public function testDeleteDoesNotBlameAMissingLinkForTheFile() :void
+    public function testDeleteSaysNothingOfAMissingLinkWhenTheFileFails() :void
     {
         touch( $this->available( 'example.com' ) ) ;
 
         $this->nginx->codes = [ 1 ] ;
 
-        $status = $this->nginx->nginxConfigDelete( 'example.com' , verbose : true ) ;
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigDelete( 'example.com' , verbose : true ) ) ;
 
-        $this->assertSame( 1 , $status , 'The file\'s code is the one returned.' ) ;
-        $this->assertSame
-        (
-            [
-                [ 'warning' , sprintf( '[!] Failed to remove the nginx config file : %s' , $this->available( 'example.com' ) ) ] ,
-                [ 'info'    , sprintf( '[✓] There is no nginx config symlink "%s" to remove.' , $this->enabled( 'example.com' ) ) ] ,
-            ] ,
-            $this->nginx->messages
-        ) ;
+        $this->assertSame( 1 , $thrown->getCode() ) ;
+        $this->assertSame( [] , $this->nginx->messages ) ;
     }
 
     public function testDeleteRefusesAMissingDirectory() :void
@@ -503,9 +516,20 @@ final class NginxTraitTest extends TestCase
 
     public function testTestSaysWhatItDoes() :void
     {
+        $this->assertSame( 0 , $this->nginx->nginxTest( verbose : true ) ) ;
+        $this->assertSame( [ [ 'info' , '[?] Test the Nginx configuration ' ] ] , $this->nginx->messages ) ;
+    }
+
+    /**
+     * A refusal is an exception, never a code: a caller that wants to read it catches it.
+     */
+    public function testARefusalOfTestIsAnException() :void
+    {
         $this->nginx->codes = [ 1 ] ;
 
-        $this->assertSame( 1 , $this->nginx->nginxTest( verbose : true ) ) ;
+        $thrown = $this->thrown( fn() => $this->nginx->nginxTest( verbose : true ) ) ;
+
+        $this->assertSame( 1 , $thrown->getCode() ) ;
         $this->assertSame( [ [ 'info' , '[?] Test the Nginx configuration ' ] ] , $this->nginx->messages ) ;
     }
 
@@ -540,12 +564,23 @@ final class NginxTraitTest extends TestCase
     #[DataProvider('serviceProvider')]
     public function testTheServiceCommandOfThisSystem( string $method , string $brew , string $systemctl ) :void
     {
-        $this->nginx->codes = [ 5 ] ;
-
         $status = $this->nginx->$method() ;
 
-        $this->assertSame( 5 , $status , 'The command\'s code is the one returned.' ) ;
+        $this->assertSame( 0 , $status ) ;
         $this->assertSame( [ [ 'system' , [ isMac() ? $brew : $systemctl , 'nginx' ] , null , true ] ] , $this->nginx->calls ) ;
+    }
+
+    /**
+     * As for `nginx -t`, a failure is an exception, never a code.
+     */
+    #[DataProvider('serviceMethodProvider')]
+    public function testAServiceCommandThatFailsIsAnException( string $method ) :void
+    {
+        $this->nginx->codes = [ 5 ] ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->$method() ) ;
+
+        $this->assertSame( 5 , $thrown->getCode() , 'The command\'s code travels with the exception.' ) ;
     }
 
     /**
@@ -579,5 +614,22 @@ final class NginxTraitTest extends TestCase
     private function enabled( string $name ) :string
     {
         return $this->root . '/sites-enabled/' . $name ;
+    }
+
+    /**
+     * The exception the call throws; the test fails if it throws none.
+     */
+    private function thrown( callable $call ) :RuntimeException
+    {
+        try
+        {
+            $call() ;
+        }
+        catch( RuntimeException $exception )
+        {
+            return $exception ;
+        }
+
+        $this->fail( 'A failed command came back without an exception.' ) ;
     }
 }

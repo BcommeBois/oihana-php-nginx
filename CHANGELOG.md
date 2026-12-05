@@ -62,6 +62,10 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   them: `nginx -c '/etc/nginx/nginx.conf' -q -t`. A value reaches nginx exactly as it was set,
   and the shell no longer runs a command written between backquotes: `NginxOptions::$global`
   says so, since nginx's own manual shows `-g` with one. The test of the line written changes.
+- The tests run on PHPUnit 13 (`^13`, was `^12`). `phpunit.xml` speaks the 13.4 schema:
+  `recordTestRunHistory="false"` replaces `cacheResult="false"`, and `resolveDependencies="true"`
+  replaces `executionOrder="depends,defects"`, removed in PHPUnit 14. `mikey179/vfsstream` leaves
+  `require-dev`: no test used it. No test changes; coverage stays at 100 %.
 
 ### Fixed
 

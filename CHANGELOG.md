@@ -11,6 +11,16 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`NginxTrait::nginxConfigInstall()` writes a config only if nginx accepts it.**
+  `nginxConfigCreate()` enables a file without asking nginx: a refused file stays enabled, nginx
+  goes on serving its previous configuration so nothing shows, and its next restart fails, taking
+  every site with it. The new method asks `nginx -t` first and writes nothing if nginx already
+  refuses its configuration; keeps the previous file, and whether it was enabled; writes, enables
+  and asks again; then reloads (unless `$reload` is false), or puts back what was there, asks once
+  more, and throws saying what was put back and whether nginx accepts again. A write that fails
+  puts back what was there too, then its exception goes on; the temporary copy of the previous
+  file is removed in every case. Two protected helpers come with it: `nginxAccepts()`, `nginx -t`
+  as a yes or a no, and `nginxConfigPutBack()`.
 - **Reading a configuration**, where the library could only write one. Three helpers in
   `oihana\nginx\helpers`, taken from an application built on this library and with nothing of
   that application left in them:
@@ -62,6 +72,9 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   them: `nginx -c '/etc/nginx/nginx.conf' -q -t`. A value reaches nginx exactly as it was set,
   and the shell no longer runs a command written between backquotes: `NginxOptions::$global`
   says so, since nginx's own manual shows `-g` with one. The test of the line written changes.
+- `nginxConfigCreate()` says it does not ask nginx, and points to `nginxConfigInstall()`. The README
+  lists the methods of `NginxTrait`, and no longer names `mikey179/vfsstream`, gone from
+  `require-dev`.
 - The tests run on PHPUnit 13 (`^13`, was `^12`). `phpunit.xml` speaks the 13.4 schema:
   `recordTestRunHistory="false"` replaces `cacheResult="false"`, and `resolveDependencies="true"`
   replaces `executionOrder="depends,defects"`, removed in PHPUnit 14. `mikey179/vfsstream` leaves

@@ -76,6 +76,11 @@ trait NginxTrait
 
     /**
      * Creates a new Nginx config for a specific domain (and subdomain - optional).
+     *
+     * Writes the file and enables it, and nothing more: nginx is not asked whether it accepts it.
+     * A refused file left enabled stops nginx at its next restart, and every site with it. To
+     * write a config only if nginx accepts it, use {@see nginxConfigInstall()}.
+     *
      * @param string      $fileName The name of the config file.
      * @param string|null $content The content of the nginx config file.
      * @param array|NginxOptions|null $options Optional install options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
@@ -233,6 +238,130 @@ trait NginxTrait
         }
 
         return true;
+    }
+
+    /**
+     * Writes and enables a config, and keeps it only if nginx accepts it.
+     *
+     * {@see nginxConfigCreate()} enables a file without asking nginx: a refused file stays
+     * enabled, nginx goes on serving its previous configuration so nothing shows, and its next
+     * restart fails, taking every site with it. This method asks first, in four steps:
+     *
+     * 1. **Ask nginx first.** If it already refuses its configuration, the fault is in another
+     *    file: nothing is written, and the exception says so.
+     * 2. **Keep what was there**: the previous file, copied to the temporary directory, and whether
+     *    it was enabled.
+     * 3. **Write and enable, then ask nginx again.**
+     * 4. **Accepted**: reload nginx, unless `$reload` is false. **Refused**: put back what was
+     *    there — the previous file, or no file; no link if there was none — ask nginx once more to
+     *    be sure it accepts again, and throw saying what was put back.
+     *
+     * If writing itself fails, what was there is put back too, and the exception goes on. The
+     * temporary copy is removed in every case.
+     *
+     * @param string                  $fileName The name of the config file.
+     * @param string|null             $content  The content of the nginx config file.
+     * @param array|NginxOptions|null $options  Optional options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
+     * @param bool                    $reload   Whether to reload nginx once it accepts the file.
+     * @param bool                    $verbose  If true, outputs command execution feedback.
+     * @param bool                    $silent   If true, suppresses command output entirely.
+     *
+     * @return int ExitCode::SUCCESS (0): a refusal throws instead.
+     *
+     * @throws DirectoryException When the nginx folders do not exist.
+     * @throws InvalidArgumentException When the name is not a single file name.
+     * @throws RuntimeException When nginx already refuses its configuration, refuses this file, or
+     *                          a command fails.
+     */
+    public function nginxConfigInstall
+    (
+        string                  $fileName ,
+        string|null             $content  = null ,
+        array|NginxOptions|null $options  = null ,
+        bool                    $reload   = true ,
+        bool                    $verbose  = false ,
+        bool                    $silent   = false ,
+    ):int
+    {
+        $paths = $this->resolveNginxFilePaths( $fileName , $options ) ;
+
+        $fileSitesAvailable = $paths[ static::FILE_SITES_AVAILABLE ] ;
+        $fileSitesEnabled   = $paths[ static::FILE_SITES_ENABLED   ] ;
+
+        if( !$this->nginxAccepts( $options , $verbose , $silent ) )
+        {
+            throw new RuntimeException( sprintf
+            (
+                'nginx already refuses its configuration, before anything is written for "%s": the '
+                . 'fault is in another file, and nothing was changed. Run `nginx -t` to see which.' ,
+                $fileName
+            ) ) ;
+        }
+
+        $wasEnabled = is_link( $fileSitesEnabled ) ;
+        $kept       = null ;
+
+        if( is_file( $fileSitesAvailable ) )
+        {
+            $kept = joinPaths( sys_get_temp_dir() , 'oihana-nginx-' . $fileName . '-' . bin2hex( random_bytes( 4 ) ) ) ;
+
+            $this->system
+            (
+                command : 'cp' ,
+                args    : sprintf( '-p %s %s' , escapeshellarg( $fileSitesAvailable ) , escapeshellarg( $kept ) ) ,
+                silent  : true ,
+                verbose : $verbose ,
+                sudo    : true
+            ) ;
+        }
+
+        try
+        {
+            try
+            {
+                $this->nginxConfigCreate( $fileName , $content , $options , $verbose , $silent ) ;
+            }
+            catch( RuntimeException $exception )
+            {
+                $this->nginxConfigPutBack( $fileSitesAvailable , $fileSitesEnabled , $kept , $wasEnabled , $verbose ) ;
+
+                throw $exception ;
+            }
+
+            if( $this->nginxAccepts( $options , $verbose , $silent ) )
+            {
+                if( $reload )
+                {
+                    $this->nginxReload( $options , $verbose , $silent ) ;
+                }
+
+                return ExitCode::SUCCESS ;
+            }
+
+            $restored = $this->nginxConfigPutBack( $fileSitesAvailable , $fileSitesEnabled , $kept , $wasEnabled , $verbose ) ;
+
+            // Asked once more: "put back" is a claim until nginx agrees with it.
+
+            $after = $this->nginxAccepts( $options , $verbose , $silent )
+                   ? 'nginx accepts its configuration again, and nothing was reloaded'
+                   : 'nginx STILL refuses its configuration after that, so something else changed '
+                     . 'meanwhile: do not restart nginx before `nginx -t` passes' ;
+
+            throw new RuntimeException( sprintf
+            (
+                'nginx refused the new config "%s". It was taken back out: %s; %s.' ,
+                $fileName ,
+                $restored ,
+                $after
+            ) ) ;
+        }
+        finally
+        {
+            if( $kept !== null )
+            {
+                $this->system( command : 'rm' , args : '-f ' . escapeshellarg( $kept ) , silent : true , verbose : $verbose , sudo : true ) ;
+            }
+        }
     }
 
     /**
@@ -399,6 +528,52 @@ trait NginxTrait
             verbose : $verbose ,
             sudo    : true     ,
         ) ;
+    }
+
+    /**
+     * Whether `nginx -t` passes: a yes or a no, never an exception.
+     *
+     * {@see nginxTest()} throws on a refusal, the one answer {@see nginxConfigInstall()} reads
+     * rather than stops on.
+     */
+    protected function nginxAccepts( array|NginxOptions|null $options = null , bool $verbose = false , bool $silent = false ) :bool
+    {
+        try
+        {
+            $this->nginxTest( $options , $verbose , $silent ) ;
+
+            return true ;
+        }
+        catch( RuntimeException )
+        {
+            return false ;
+        }
+    }
+
+    /**
+     * Puts back what was there before {@see nginxConfigInstall()} wrote: the previous file, or no
+     * file; no link if there was none.
+     *
+     * @return string What was put back, for the message of the refusal.
+     */
+    protected function nginxConfigPutBack( string $fileSitesAvailable , string $fileSitesEnabled , ?string $kept , bool $wasEnabled , bool $verbose = false ) :string
+    {
+        if( $kept !== null )
+        {
+            $this->system( command : 'cp' , args : sprintf( '-p %s %s' , escapeshellarg( $kept ) , escapeshellarg( $fileSitesAvailable ) ) , silent : true , verbose : $verbose , sudo : true ) ;
+        }
+        else
+        {
+            $this->system( command : 'rm' , args : '-f ' . escapeshellarg( $fileSitesAvailable ) , silent : true , verbose : $verbose , sudo : true ) ;
+        }
+
+        if( !$wasEnabled )
+        {
+            $this->system( command : 'rm' , args : '-f ' . escapeshellarg( $fileSitesEnabled ) , silent : true , verbose : $verbose , sudo : true ) ;
+        }
+
+        return ( $kept !== null ? 'its previous file is back' : 'the new file is removed' )
+             . ( $wasEnabled ? ', its link left as it was' : ', and its link removed' ) ;
     }
 
     /**

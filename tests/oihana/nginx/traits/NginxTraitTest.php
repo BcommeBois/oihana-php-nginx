@@ -434,6 +434,166 @@ final class NginxTraitTest extends TestCase
         $this->nginx->nginxConfigDelete( 'example.com' ) ;
     }
 
+    // --------------------------------------------------------------------------- nginxConfigInstall
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallWritesNothingWhenNginxAlreadyRefuses() :void
+    {
+        $this->nginx->codes = [ 1 ] ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ) ;
+
+        $this->assertStringContainsString( 'nginx already refuses its configuration, before anything is written for "example.com"' , $thrown->getMessage() ) ;
+        $this->assertSame( [ 'test' ] , $this->steps() , 'Only nginx -t was asked for.' ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallAsksNginxBeforeAndAfterThenReloads() :void
+    {
+        $status = $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ;
+
+        $this->assertSame( 0 , $status ) ;
+        $this->assertSame( [ 'test' , 'write' , 'link' , 'test' , 'reload' ] , $this->steps() ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallReloadsOnlyWhenAsked() :void
+    {
+        $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' , reload : false ) ;
+
+        $this->assertSame( [ 'test' , 'write' , 'link' , 'test' ] , $this->steps() ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallKeepsThePreviousFileThenRemovesTheCopy() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+        symlink( $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ) ;
+
+        $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ;
+
+        $this->assertSame( [ 'test' , 'keep' , 'write' , 'test' , 'reload' , 'remove copy' ] , $this->steps() ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallTakesARefusedNewFileBackOut() :void
+    {
+        $this->nginx->codes = [ 0 , 0 , 0 , 1 ] ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ) ;
+
+        $this->assertSame
+        (
+            'nginx refused the new config "example.com". It was taken back out: the new file is removed, and its link removed; '
+            . 'nginx accepts its configuration again, and nothing was reloaded.' ,
+            $thrown->getMessage()
+        ) ;
+        $this->assertSame( [ 'test' , 'write' , 'link' , 'test' , 'remove file' , 'remove link' , 'test' ] , $this->steps() ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallPutsBackTheFileOfAnEnabledSite() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+        symlink( $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ) ;
+
+        $this->nginx->codes = [ 0 , 0 , 0 , 1 ] ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ) ;
+
+        $this->assertStringContainsString( 'It was taken back out: its previous file is back, its link left as it was;' , $thrown->getMessage() ) ;
+        $this->assertSame( [ 'test' , 'keep' , 'write' , 'test' , 'put back' , 'test' , 'remove copy' ] , $this->steps() ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallPutsBackTheFileOfASiteNotEnabled() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+
+        $this->nginx->codes = [ 0 , 0 , 0 , 0 , 1 ] ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ) ;
+
+        $this->assertStringContainsString( 'It was taken back out: its previous file is back, and its link removed;' , $thrown->getMessage() ) ;
+        $this->assertSame( [ 'test' , 'keep' , 'write' , 'link' , 'test' , 'put back' , 'remove link' , 'test' , 'remove copy' ] , $this->steps() ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallSaysWhenNginxStillRefusesAfterThat() :void
+    {
+        $this->nginx->codes = [ 0 , 0 , 0 , 1 , 0 , 0 , 1 ] ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ) ;
+
+        $this->assertStringContainsString( 'nginx STILL refuses its configuration after that' , $thrown->getMessage() ) ;
+        $this->assertStringContainsString( 'do not restart nginx before `nginx -t` passes' , $thrown->getMessage() ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallPutsBackWhatWasThereWhenWritingFails() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+
+        $this->nginx->codes = [ 0 , 0 , 7 ] ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ) ;
+
+        $this->assertSame( 7 , $thrown->getCode() , 'The exception of the write goes on.' ) ;
+        $this->assertSame( [ 'test' , 'keep' , 'write' , 'put back' , 'remove link' , 'remove copy' ] , $this->steps() ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallRemovesTheCopyWhenRefused() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+        symlink( $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ) ;
+
+        $this->nginx->codes = [ 0 , 0 , 0 , 1 ] ;
+
+        $this->thrown( fn() => $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ) ;
+
+        $kept = $this->nginx->calls[ 1 ][ 2 ] ;
+        $last = end( $this->nginx->calls ) ;
+
+        $this->assertSame( [ 'system' , 'rm' , '-f ' . explode( ' ' , $kept )[ 2 ] , true ] , $last , 'The copy made at the start is the one removed.' ) ;
+    }
+
+    public function testInstallRefusesANameBeforeAskingNginx() :void
+    {
+        try
+        {
+            $this->nginx->nginxConfigInstall( '../example.com' , 'server {}' ) ;
+        }
+        catch( InvalidArgumentException )
+        {
+            $this->assertSame( [] , $this->nginx->calls ) ;
+
+            return ;
+        }
+
+        $this->fail( 'A name with a "/" was accepted.' ) ;
+    }
+
     // --------------------------------------------------------------------------- the file name
 
     /**
@@ -614,6 +774,38 @@ final class NginxTraitTest extends TestCase
     private function enabled( string $name ) :string
     {
         return $this->root . '/sites-enabled/' . $name ;
+    }
+
+    /**
+     * What the trait asked for, one word a step: `test`, `write`, `link`, `reload`, `keep` (the copy
+     * of the previous file), `put back`, `remove file`, `remove link`, `remove copy`.
+     *
+     * @return list<string>
+     */
+    private function steps() :array
+    {
+        $available = escapeshellarg( $this->available( 'example.com' ) ) ;
+        $enabled   = escapeshellarg( $this->enabled( 'example.com' ) ) ;
+
+        return array_map( static function( array $call ) use ( $available , $enabled ) :string
+        {
+            [ $kind , $command ] = $call ;
+            $args = $call[ 2 ] ?? null ;
+
+            return match( true )
+            {
+                $kind === 'makeFile'                                     => 'write' ,
+                $kind === 'system' && $command === 'nginx'               => 'test' ,
+                $kind === 'system' && is_array( $command ) && $command[ 0 ] === 'ln -s' => 'link' ,
+                $kind === 'system' && is_array( $command ) && $command[ 1 ] === 'nginx' => 'reload' ,
+                $kind === 'system' && $command === 'cp' && str_starts_with( $args , '-p ' . $available . ' ' ) => 'keep' ,
+                $kind === 'system' && $command === 'cp' && str_ends_with( $args , ' ' . $available ) => 'put back' ,
+                $kind === 'system' && $command === 'rm' && $args === '-f ' . $available => 'remove file' ,
+                $kind === 'system' && $command === 'rm' && $args === '-f ' . $enabled   => 'remove link' ,
+                $kind === 'system' && $command === 'rm'                  => 'remove copy' ,
+                default                                                  => 'other' ,
+            } ;
+        } , $this->nginx->calls ) ;
     }
 
     /**

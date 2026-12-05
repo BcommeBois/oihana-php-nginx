@@ -44,6 +44,19 @@ The library provides comprehensive tools for managing Nginx configurations:
 - `vhostAcmeRoot()`: Read the directory a vhost serves the ACME challenge from
 - `vhostCertificateName()`: Read the name of the certbot certificate a vhost serves
 
+### Traits
+
+`NginxTrait` writes, enables, removes and tests site configs, and drives the nginx service:
+
+- `nginxConfigInstall()`: Write and enable a config only if `nginx -t` accepts it; otherwise put back what was there and throw
+- `nginxConfigCreate()`: Write and enable a config, without asking nginx
+- `nginxConfigDelete()`: Remove a config and its link
+- `nginxConfigExists()`: Whether a config, and optionally its link, exists
+- `nginxTest()`: Run `nginx -t`; a refusal throws
+- `nginxReload()`, `nginxRestart()`, `nginxStart()`, `nginxStop()`: Drive the service
+
+A command that fails throws a `RuntimeException` carrying the shell's code.
+
 ### Options
 
 - `NginxOption`: Individual Nginx option management
@@ -108,7 +121,6 @@ This library is built on top of the **Oihana PHP Framework** and includes the fo
 
 - **phpunit/phpunit**: Unit testing framework
 - **nunomaduro/collision**: Error reporting for console applications
-- **mikey179/vfsstream**: Virtual file system for testing
 - **phpdocumentor/shim**: Documentation generation support
 
 All framework dependencies are currently using the `dev-main` branch for development purposes (alpha version).

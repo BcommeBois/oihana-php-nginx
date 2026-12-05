@@ -119,7 +119,9 @@ trait NginxTrait
             }
         }
 
-        if( !is_link( $fileSitesEnabled ) )
+        $linked = is_link( $fileSitesEnabled ) ;
+
+        if( !$linked )
         {
             $status = $this->system
             (
@@ -132,7 +134,11 @@ trait NginxTrait
 
         if( $verbose )
         {
-            if( $status == ExitCode::SUCCESS )
+            if( $linked ) // nothing was asked of the link: $status is still the file's
+            {
+                $this->info( sprintf( '[✓] The nginx config symlink "%s" is already in place.' , $fileSitesEnabled ) ) ;
+            }
+            elseif( $status == ExitCode::SUCCESS )
             {
                 $this->info( sprintf( '[✓] The nginx config symlink "%s" is created.' , $fileSitesEnabled ) ) ;
             }
@@ -187,7 +193,9 @@ trait NginxTrait
             }
         }
 
-        if( is_link( $fileSitesEnabled ) )
+        $linked = is_link( $fileSitesEnabled ) ;
+
+        if( $linked )
         {
             $status = $this->deleteFile
             (
@@ -199,7 +207,11 @@ trait NginxTrait
 
         if( $verbose )
         {
-            if( $status == ExitCode::SUCCESS )
+            if( !$linked ) // nothing was asked of the link: $status is still the file's
+            {
+                $this->info( sprintf( '[✓] There is no nginx config symlink "%s" to remove.' , $fileSitesEnabled ) ) ;
+            }
+            elseif( $status == ExitCode::SUCCESS )
             {
                 $this->info( sprintf( '[✓] The nginx config symlink "%s" is removed.' , $fileSitesEnabled ) ) ;
             }

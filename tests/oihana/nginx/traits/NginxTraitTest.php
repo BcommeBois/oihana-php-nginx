@@ -169,6 +169,50 @@ final class NginxTraitTest extends TestCase
     /**
      * @throws DirectoryException
      */
+    public function testCreateSaysALinkAlreadyThereIsInPlace() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+        symlink( $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ) ;
+
+        $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , verbose : true ) ;
+
+        $this->assertSame
+        (
+            [
+                [ 'info' , sprintf( '[✓] The nginx config file "%s" is created.' , $this->available( 'example.com' ) ) ] ,
+                [ 'info' , sprintf( '[✓] The nginx config symlink "%s" is already in place.' , $this->enabled( 'example.com' ) ) ] ,
+            ] ,
+            $this->nginx->messages ,
+            'Nothing was created: the link was there.'
+        ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testCreateDoesNotBlameALinkAlreadyThereForTheFile() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+        symlink( $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ) ;
+
+        $this->nginx->codes = [ 1 ] ;
+
+        $status = $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , verbose : true ) ;
+
+        $this->assertSame( 1 , $status , 'The file\'s code is the one returned.' ) ;
+        $this->assertSame
+        (
+            [
+                [ 'warning' , sprintf( '[!] Failed to create the nginx config file : %s' , $this->available( 'example.com' ) ) ] ,
+                [ 'info'    , sprintf( '[✓] The nginx config symlink "%s" is already in place.' , $this->enabled( 'example.com' ) ) ] ,
+            ] ,
+            $this->nginx->messages
+        ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
     public function testCreateUsesTheOptionsGiven() :void
     {
         $other = $this->root . '/other' ;
@@ -321,6 +365,48 @@ final class NginxTraitTest extends TestCase
             [
                 [ 'warning' , sprintf( '[!] Failed to remove the nginx config file : %s' , $this->available( 'example.com' ) ) ] ,
                 [ 'warning' , sprintf( '[!] Failed to remove the nginx config symlink : %s' , $this->enabled( 'example.com' ) ) ] ,
+            ] ,
+            $this->nginx->messages
+        ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testDeleteSaysThereWasNoLinkToRemove() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+
+        $this->nginx->nginxConfigDelete( 'example.com' , verbose : true ) ;
+
+        $this->assertSame
+        (
+            [
+                [ 'info' , sprintf( '[✓] The nginx config file "%s" is removed.' , $this->available( 'example.com' ) ) ] ,
+                [ 'info' , sprintf( '[✓] There is no nginx config symlink "%s" to remove.' , $this->enabled( 'example.com' ) ) ] ,
+            ] ,
+            $this->nginx->messages ,
+            'Nothing was removed: there was no link.'
+        ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testDeleteDoesNotBlameAMissingLinkForTheFile() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+
+        $this->nginx->codes = [ 1 ] ;
+
+        $status = $this->nginx->nginxConfigDelete( 'example.com' , verbose : true ) ;
+
+        $this->assertSame( 1 , $status , 'The file\'s code is the one returned.' ) ;
+        $this->assertSame
+        (
+            [
+                [ 'warning' , sprintf( '[!] Failed to remove the nginx config file : %s' , $this->available( 'example.com' ) ) ] ,
+                [ 'info'    , sprintf( '[✓] There is no nginx config symlink "%s" to remove.' , $this->enabled( 'example.com' ) ) ] ,
             ] ,
             $this->nginx->messages
         ) ;

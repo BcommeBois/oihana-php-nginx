@@ -65,6 +65,14 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The link messages say what happened to the link.** With `verbose`, `nginxConfigCreate()` said
+  `The nginx config symlink "…" is created.` when the link was already there and nothing was
+  created; it was repeating the result of writing the file, so a file that could not be written
+  read as a link that could not be created. `nginxConfigDelete()` did the same when there was no
+  link: `… is removed.`, or a failure to remove it. They now say
+  `The nginx config symlink "…" is already in place.` and
+  `There is no nginx config symlink "…" to remove.` The other messages, the commands asked for and
+  the code returned are the same.
 - **`nginxConfigCreate()` hands the shell its link between single quotes.** The vhost was enabled by
   `ln -s <file> <link>` with both paths pasted as they were: measured on a test machine, a `;` in
   the file name ended the line, and the rest of the name ran as root. Read by the shell, the line

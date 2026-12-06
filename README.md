@@ -27,7 +27,6 @@ composer require oihana/php-nginx
 The library provides comprehensive tools for managing Nginx configurations:
 
 - **Path Management**: Handle different Nginx configuration paths
-- **Signal Control**: Send signals to Nginx processes
 - **Redirect Management**: Create and manage redirect blocks
 - **Options Configuration**: Configure Nginx options programmatically
 
@@ -61,6 +60,11 @@ A command that fails throws a `RuntimeException` carrying the shell's code.
 
 - `NginxOption`: Individual Nginx option management
 - `NginxOptions`: Collection of Nginx options
+
+`NginxOptions` written as a string gives nginx's own options for a command line, each value between
+single quotes: `-c '/etc/nginx/nginx.conf' -s 'reload' -t`. The library's own options (`dir`,
+`sudo`, …) are left out. `sudo`, true by default, is followed by every command of `NginxTrait`;
+`dir` has no default and must be given to write, remove or check a config.
 
 ## 🧪 Testing
 

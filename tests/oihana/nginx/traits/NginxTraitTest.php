@@ -309,6 +309,17 @@ final class NginxTraitTest extends TestCase
         $this->assertSame( $other . '/sites-available/example.com' , $this->nginx->calls[ 0 ][ 1 ] ) ;
     }
 
+    /**
+     * @throws DirectoryException
+     */
+    public function testCreateFollowsTheSudoOption() :void
+    {
+        $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , [ 'sudo' => false ] ) ;
+
+        $this->assertSame( [ 'write' , 'link' ] , $this->steps() ) ;
+        $this->assertSame( [ false , false ] , $this->sudos() ) ;
+    }
+
     public function testCreateRefusesAMissingSitesAvailable() :void
     {
         rmdir( $this->root . '/sites-available' ) ;
@@ -520,6 +531,20 @@ final class NginxTraitTest extends TestCase
         $this->assertSame( [] , $this->nginx->calls , 'Nothing is removed.' ) ;
     }
 
+    /**
+     * @throws DirectoryException
+     */
+    public function testDeleteFollowsTheSudoOption() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+        symlink( $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ) ;
+
+        $this->nginx->nginxConfigDelete( 'example.com' , [ 'sudo' => false ] ) ;
+
+        $this->assertCount( 2 , $this->nginx->calls ) ;
+        $this->assertSame( [ false , false ] , $this->sudos() ) ;
+    }
+
     public function testDeleteRefusesAMissingDirectory() :void
     {
         rmdir( $this->root . '/sites-enabled' ) ;
@@ -705,6 +730,82 @@ final class NginxTraitTest extends TestCase
         $this->assertSame( [] , $this->nginx->calls , 'nginx is not even asked.' ) ;
     }
 
+    /**
+     * The copy, the put back and the removals too, not only the write.
+     *
+     * @throws DirectoryException
+     */
+    public function testInstallFollowsTheSudoOption() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+
+        $this->nginx->codes = [ 0 , 0 , 0 , 0 , 1 ] ;
+
+        $this->thrown( fn() => $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' , [ 'sudo' => false ] ) ) ;
+
+        $this->assertSame( [ 'test' , 'keep' , 'write' , 'link' , 'test' , 'put back' , 'remove link' , 'test' , 'remove copy' ] , $this->steps() ) ;
+        $this->assertSame( array_fill( 0 , 9 , false ) , $this->sudos() ) ;
+    }
+
+    /**
+     * @throws DirectoryException
+     */
+    public function testInstallRunsWithSudoByDefault() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+
+        $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ;
+
+        $this->assertSame( array_fill( 0 , 7 , true ) , $this->sudos() ) ;
+    }
+
+    // --------------------------------------------------------------------------- the directory
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function configMethodProvider() :array
+    {
+        return
+        [
+            'create'  => [ 'nginxConfigCreate'  ] ,
+            'delete'  => [ 'nginxConfigDelete'  ] ,
+            'exists'  => [ 'nginxConfigExists'  ] ,
+            'install' => [ 'nginxConfigInstall' ] ,
+        ] ;
+    }
+
+    /**
+     * Without it the paths were relative, read from wherever the process stood.
+     */
+    #[DataProvider('configMethodProvider')]
+    public function testAMissingDirectoryOptionIsRefused( string $method ) :void
+    {
+        $nginx = new RecordingNginx()->initializeNginxOptions() ;
+
+        try
+        {
+            $nginx->$method( 'example.com' ) ;
+        }
+        catch( DirectoryException $exception )
+        {
+            $this->assertSame( 'The nginx directory is not set: give the "dir" option, e.g. "/etc/nginx".' , $exception->getMessage() ) ;
+            $this->assertSame( [] , $nginx->calls , 'Nothing is asked for.' ) ;
+
+            return ;
+        }
+
+        $this->fail( 'A config was handled without an nginx directory.' ) ;
+    }
+
+    #[DataProvider('configMethodProvider')]
+    public function testAnEmptyDirectoryOptionIsRefused( string $method ) :void
+    {
+        $this->expectException( DirectoryException::class ) ;
+
+        $this->nginx->$method( 'example.com' , options : [ 'dir' => '' ] ) ;
+    }
+
     // --------------------------------------------------------------------------- the file name
 
     /**
@@ -776,13 +877,13 @@ final class NginxTraitTest extends TestCase
     }
 
     /**
-     * nginx itself needs root to read its certificates, whatever the options say.
+     * As every command: false where the process is already root, or nginx runs as the user.
      */
-    public function testTestRunsWithSudoEvenWhenTheOptionsSayNot() :void
+    public function testTestFollowsTheSudoOption() :void
     {
         $this->nginx->nginxTest( [ 'sudo' => false ] ) ;
 
-        $this->assertTrue( $this->nginx->calls[ 0 ][ 3 ] ) ;
+        $this->assertSame( [ [ 'system' , 'nginx' , '-t' , false ] ] , $this->nginx->calls ) ;
     }
 
     public function testTestSaysWhatItDoes() :void
@@ -917,6 +1018,16 @@ final class NginxTraitTest extends TestCase
                 default                                                  => 'other' ,
             } ;
         } , $this->nginx->calls ) ;
+    }
+
+    /**
+     * Whether each call asked for sudo, in order.
+     *
+     * @return list<bool>
+     */
+    private function sudos() :array
+    {
+        return array_map( static fn( array $call ) :bool => $call[ 0 ] === 'deleteFile' ? $call[ 2 ] : $call[ 3 ] , $this->nginx->calls ) ;
     }
 
     /**

@@ -31,7 +31,9 @@ class NginxOptions extends Options
     public ?string $config = null ;
 
     /**
-     * The nginx directory where we can find the nginx configuration files.
+     * The nginx directory where we can find the nginx configuration files, e.g. `/etc/nginx`.
+     * The methods of `NginxTrait` that read `sites-available` and `sites-enabled` refuse an empty
+     * one: there is no default, since the directory differs between systems.
      * @var string|null
      */
     public ?string $dir = null ;
@@ -79,10 +81,11 @@ class NginxOptions extends Options
     public ?string $logs = null ;
 
     /**
-     * Set nginx path prefix, i.e. a directory that will keep server files (default value is /usr/local/nginx).
-     * @var bool|null
+     * Set nginx path prefix, i.e. a directory that will keep server files (default value is
+     * /usr/local/nginx). Written `-p '<path>'`.
+     * @var string|null
      */
-    public ?bool $prefix = null ;
+    public ?string $prefix = null ;
 
     /**
      * Suppress non-error messages during configuration testing.
@@ -97,13 +100,16 @@ class NginxOptions extends Options
      * - quit — shut down gracefully
      * - reload — reload configuration, start the new worker process with a new configuration, gracefully shut down old worker processes.
      * - reopen — reopen log files
-     * @var bool|null
+     * Written `-s '<signal>'`.
+     * @var string|null
      * @see NginxSignal
      */
-    public ?bool $signal = null ;
+    public ?string $signal = null ;
 
     /**
-     * Indicates if the command use sudo.
+     * Indicates if the commands use sudo: every command of `NginxTrait` follows it, from writing a
+     * config to `nginx -t` and the service. True by default; false where the process already runs
+     * as root, or where nginx runs as the current user (Homebrew).
      * @var bool|null
      */
     public ?bool $sudo = true ;

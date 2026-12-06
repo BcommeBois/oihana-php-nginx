@@ -72,6 +72,11 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   them: `nginx -c '/etc/nginx/nginx.conf' -q -t`. A value reaches nginx exactly as it was set,
   and the shell no longer runs a command written between backquotes: `NginxOptions::$global`
   says so, since nginx's own manual shows `-g` with one. The test of the line written changes.
+- The documentation of `nginxRestart()`, `nginxStart()` and `nginxStop()` was copied from
+  `nginxReload()`'s, and spoke of workers and configurations; each now names the command it runs,
+  `systemctl` or `brew services`. `nginxReload()` says that on macOS it restarts: `brew services`
+  has no reload. The README no longer announces signals sent to nginx, which no method does; it
+  says how `NginxOptions` is written on a command line, and what `sudo` and `dir` mean.
 - `nginxConfigCreate()` says it does not ask nginx, and points to `nginxConfigInstall()`. The README
   lists the methods of `NginxTrait`, and no longer names `mikey179/vfsstream`, gone from
   `require-dev`.
@@ -112,6 +117,21 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   lead to, so an nginx directory reached through another link passes too. A link to the config's
   own name passes even before its file exists. `nginxConfigExists()` does not change: its
   documentation says it checks that a link exists, not where it leads.
+- **Every command follows the `sudo` option.** `NginxOptions::$sudo` was read by the four service
+  commands only: `nginxConfigCreate()`, `nginxConfigDelete()`, `nginxTest()`, and the copy, put
+  back and removals of `nginxConfigInstall()` asked for sudo whatever it said. They now follow it.
+  It stays true by default, so nothing changes for a caller that does not set it; false fits a
+  process already running as root, or nginx running as the current user (Homebrew). A `sudo` left
+  null counts as true, where the service commands handed it on as it was.
+- **An empty `dir` is refused.** Without it, `sites-available` and `sites-enabled` were relative
+  paths, read from wherever the process stood, and the error that followed named a missing
+  directory, not the missing option. The four methods that read them now throw a
+  `DirectoryException`, `The nginx directory is not set: give the "dir" option, e.g.
+  "/etc/nginx".`, before anything is asked for. There is no default: the directory differs
+  between systems.
+- **`signal` and `prefix` take a value.** They were typed `?bool`, while `nginx -s` takes a signal
+  and `-p` a path, so neither could be used. They are `?string`, written `-s 'reload'` and
+  `-p '/usr/local/nginx'`.
 - **`nginxConfigCreate()` hands the shell its link between single quotes.** The vhost was enabled by
   `ln -s <file> <link>` with both paths pasted as they were: measured on a test machine, a `;` in
   the file name ended the line, and the rest of the name ran as root. Read by the shell, the line

@@ -3,6 +3,7 @@
 namespace oihana\nginx\traits;
 
 use InvalidArgumentException;
+use Random\RandomException;
 use RuntimeException;
 
 use oihana\commands\enums\BrewCommands;
@@ -109,6 +110,7 @@ trait NginxTrait
 
         $fileSitesAvailable = $paths[ static::FILE_SITES_AVAILABLE ] ;
         $fileSitesEnabled   = $paths[ static::FILE_SITES_ENABLED   ] ;
+        $sudo               = $paths[ static::NGINX_OPTIONS ]->sudo ?? true ;
 
         $this->nginxConfigLinkCheck( $fileSitesAvailable , $fileSitesEnabled ) ;
 
@@ -119,7 +121,7 @@ trait NginxTrait
             filePath : $fileSitesAvailable ,
             content  : $content ,
             verbose  : $verbose ,
-            sudo     : true
+            sudo     : $sudo
         ) ;
 
         if( $verbose )
@@ -136,7 +138,7 @@ trait NginxTrait
                 command : [ 'ln -s' , escapeshellarg( $fileSitesAvailable ) , escapeshellarg( $fileSitesEnabled ) ] ,
                 silent  : $silent ,
                 verbose : $verbose ,
-                sudo    : true
+                sudo    : $sudo
             ) ;
         }
 
@@ -177,6 +179,7 @@ trait NginxTrait
 
         $fileSitesAvailable = $paths[ static::FILE_SITES_AVAILABLE ] ;
         $fileSitesEnabled   = $paths[ static::FILE_SITES_ENABLED   ] ;
+        $sudo               = $paths[ static::NGINX_OPTIONS ]->sudo ?? true ;
 
         $this->nginxConfigLinkCheck( $fileSitesAvailable , $fileSitesEnabled ) ;
 
@@ -186,7 +189,7 @@ trait NginxTrait
         (
             filePath : $fileSitesAvailable ,
             verbose  : $verbose ,
-            sudo     : true
+            sudo     : $sudo
         ) ;
 
         if( $verbose )
@@ -202,7 +205,7 @@ trait NginxTrait
             (
                 filePath : $fileSitesEnabled ,
                 verbose  : $verbose ,
-                sudo     : true
+                sudo     : $sudo
             ) ;
         }
 
@@ -273,20 +276,17 @@ trait NginxTrait
      * If writing itself fails, what was there is put back too, and the exception goes on. The
      * temporary copy is removed in every case.
      *
-     * @param string                  $fileName The name of the config file.
-     * @param string|null             $content  The content of the nginx config file.
-     * @param array|NginxOptions|null $options  Optional options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
-     * @param bool                    $reload   Whether to reload nginx once it accepts the file.
-     * @param bool                    $verbose  If true, outputs command execution feedback.
-     * @param bool                    $silent   If true, suppresses command output entirely.
+     * @param string $fileName The name of the config file.
+     * @param string|null $content The content of the nginx config file.
+     * @param array|NginxOptions|null $options Optional options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
+     * @param bool $reload Whether to reload nginx once it accepts the file.
+     * @param bool $verbose If true, outputs command execution feedback.
+     * @param bool $silent If true, suppresses command output entirely.
      *
      * @return int ExitCode::SUCCESS (0): a refusal throws instead.
      *
      * @throws DirectoryException When the nginx folders do not exist.
-     * @throws InvalidArgumentException When the name is not a single file name.
-     * @throws RuntimeException When the link in sites-enabled leads to another file, before nginx is
-     *                          asked; when nginx already refuses its configuration, refuses this file,
-     *                          or a command fails.
+     * @throws RandomException
      */
     public function nginxConfigInstall
     (
@@ -302,6 +302,7 @@ trait NginxTrait
 
         $fileSitesAvailable = $paths[ static::FILE_SITES_AVAILABLE ] ;
         $fileSitesEnabled   = $paths[ static::FILE_SITES_ENABLED   ] ;
+        $sudo               = $paths[ static::NGINX_OPTIONS ]->sudo ?? true ;
 
         $this->nginxConfigLinkCheck( $fileSitesAvailable , $fileSitesEnabled ) ;
 
@@ -328,7 +329,7 @@ trait NginxTrait
                 args    : sprintf( '-p %s %s' , escapeshellarg( $fileSitesAvailable ) , escapeshellarg( $kept ) ) ,
                 silent  : true ,
                 verbose : $verbose ,
-                sudo    : true
+                sudo    : $sudo
             ) ;
         }
 
@@ -340,7 +341,7 @@ trait NginxTrait
             }
             catch( RuntimeException $exception )
             {
-                $this->nginxConfigPutBack( $fileSitesAvailable , $fileSitesEnabled , $kept , $wasEnabled , $verbose ) ;
+                $this->nginxConfigPutBack( $fileSitesAvailable , $fileSitesEnabled , $kept , $wasEnabled , $verbose , $sudo ) ;
 
                 throw $exception ;
             }
@@ -355,7 +356,7 @@ trait NginxTrait
                 return ExitCode::SUCCESS ;
             }
 
-            $restored = $this->nginxConfigPutBack( $fileSitesAvailable , $fileSitesEnabled , $kept , $wasEnabled , $verbose ) ;
+            $restored = $this->nginxConfigPutBack( $fileSitesAvailable , $fileSitesEnabled , $kept , $wasEnabled , $verbose , $sudo ) ;
 
             // Asked once more: "put back" is a claim until nginx agrees with it.
 
@@ -376,17 +377,22 @@ trait NginxTrait
         {
             if( $kept !== null )
             {
-                $this->system( command : 'rm' , args : '-f ' . escapeshellarg( $kept ) , silent : true , verbose : $verbose , sudo : true ) ;
+                $this->system( command : 'rm' , args : '-f ' . escapeshellarg( $kept ) , silent : true , verbose : $verbose , sudo : $sudo ) ;
             }
         }
     }
 
     /**
-     * Reload the nginx configuration, start the new worker process with a new configuration,
-     * gracefully shut down old worker processes.
-     * @param array|NginxOptions|null $options
-     * @param bool $verbose
-     * @param bool $silent
+     * Reloads nginx: `systemctl reload nginx`, so nginx reads its configuration again, starts new
+     * workers with it and lets the old ones finish their requests.
+     *
+     * On macOS it is `brew services restart nginx`, a restart: `brew services` has no reload.
+     *
+     * Runs with sudo unless the `sudo` option is false.
+     *
+     * @param array|NginxOptions|null $options Optional options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
+     * @param bool                    $verbose If true, outputs command execution feedback.
+     * @param bool                    $silent  If true, suppresses command output entirely.
      * @return int ExitCode::SUCCESS (0): a failure throws instead.
      *
      * @throws RuntimeException When a command fails: the shell's code is the exception's.
@@ -409,16 +415,19 @@ trait NginxTrait
             ],
             silent  : $silent ,
             verbose : $verbose ,
-            sudo    : $options->sudo
+            sudo    : $options->sudo ?? true
         ) ;
     }
 
     /**
-     * Restart the nginx configuration, start the new worker process with a new configuration,
-     * gracefully shut down old worker processes.
-     * @param array|NginxOptions|null $options
-     * @param bool $verbose
-     * @param bool $silent
+     * Restarts the nginx service: `systemctl restart nginx`, or `brew services restart nginx` on
+     * macOS. nginx stops, then starts again: a configuration it refuses leaves it stopped.
+     *
+     * Runs with sudo unless the `sudo` option is false.
+     *
+     * @param array|NginxOptions|null $options Optional options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
+     * @param bool                    $verbose If true, outputs command execution feedback.
+     * @param bool                    $silent  If true, suppresses command output entirely.
      * @return int ExitCode::SUCCESS (0): a failure throws instead.
      *
      * @throws RuntimeException When a command fails: the shell's code is the exception's.
@@ -441,15 +450,18 @@ trait NginxTrait
             ] ,
             silent  : $silent ,
             verbose : $verbose ,
-            sudo    : $options->sudo
+            sudo    : $options->sudo ?? true
         ) ;
     }
 
     /**
-     * Start the nginx configuration, start the new worker process with a new configuration.
-     * @param array|NginxOptions|null $options
-     * @param bool $verbose
-     * @param bool $silent
+     * Starts the nginx service: `systemctl start nginx`, or `brew services start nginx` on macOS.
+     *
+     * Runs with sudo unless the `sudo` option is false.
+     *
+     * @param array|NginxOptions|null $options Optional options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
+     * @param bool                    $verbose If true, outputs command execution feedback.
+     * @param bool                    $silent  If true, suppresses command output entirely.
      * @return int ExitCode::SUCCESS (0): a failure throws instead.
      *
      * @throws RuntimeException When a command fails: the shell's code is the exception's.
@@ -472,15 +484,18 @@ trait NginxTrait
             ],
             silent  : $silent ,
             verbose : $verbose ,
-            sudo    : $options->sudo
+            sudo    : $options->sudo ?? true
         ) ;
     }
 
     /**
-     * Stops the nginx configuration, stops the worker process with a new configuration.
-     * @param array|NginxOptions|null $options
-     * @param bool $verbose
-     * @param bool $silent
+     * Stops the nginx service: `systemctl stop nginx`, or `brew services stop nginx` on macOS.
+     *
+     * Runs with sudo unless the `sudo` option is false.
+     *
+     * @param array|NginxOptions|null $options Optional options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
+     * @param bool                    $verbose If true, outputs command execution feedback.
+     * @param bool                    $silent  If true, suppresses command output entirely.
      * @return int ExitCode::SUCCESS (0): a failure throws instead.
      *
      * @throws RuntimeException When a command fails: the shell's code is the exception's.
@@ -503,7 +518,7 @@ trait NginxTrait
             ] ,
             silent  : $silent ,
             verbose : $verbose ,
-            sudo    : $options->sudo
+            sudo    : $options->sudo ?? true
         ) ;
     }
 
@@ -511,7 +526,8 @@ trait NginxTrait
      * Executes the `nginx -t` command.
      *
      * Test the configuration file: nginx checks the configuration for correct syntax,
-     * and then tries to open files referred in the configuration.
+     * and then tries to open files referred in the configuration. It runs with sudo unless the
+     * `sudo` option is false: nginx reads its certificates and its logs, which root often owns.
      *
      * @param array|NginxOptions|null $options Optional install options. Can be a flat array, a NginxOptions instance, or null to use internal defaults.
      * @param bool                    $verbose If true, outputs command execution feedback.
@@ -543,7 +559,7 @@ trait NginxTrait
             args    : (string) $options ,
             silent  : $silent  ,
             verbose : $verbose ,
-            sudo    : true     ,
+            sudo    : $options->sudo ?? true ,
         ) ;
     }
 
@@ -615,24 +631,24 @@ trait NginxTrait
 
     /**
      * Puts back what was there before {@see nginxConfigInstall()} wrote: the previous file, or no
-     * file; no link if there was none.
+     * file; no link if there was none. With sudo, unless `$sudo` is false.
      *
      * @return string What was put back, for the message of the refusal.
      */
-    protected function nginxConfigPutBack( string $fileSitesAvailable , string $fileSitesEnabled , ?string $kept , bool $wasEnabled , bool $verbose = false ) :string
+    protected function nginxConfigPutBack( string $fileSitesAvailable , string $fileSitesEnabled , ?string $kept , bool $wasEnabled , bool $verbose = false , bool $sudo = true ) :string
     {
         if( $kept !== null )
         {
-            $this->system( command : 'cp' , args : sprintf( '-p %s %s' , escapeshellarg( $kept ) , escapeshellarg( $fileSitesAvailable ) ) , silent : true , verbose : $verbose , sudo : true ) ;
+            $this->system( command : 'cp' , args : sprintf( '-p %s %s' , escapeshellarg( $kept ) , escapeshellarg( $fileSitesAvailable ) ) , silent : true , verbose : $verbose , sudo : $sudo ) ;
         }
         else
         {
-            $this->system( command : 'rm' , args : '-f ' . escapeshellarg( $fileSitesAvailable ) , silent : true , verbose : $verbose , sudo : true ) ;
+            $this->system( command : 'rm' , args : '-f ' . escapeshellarg( $fileSitesAvailable ) , silent : true , verbose : $verbose , sudo : $sudo ) ;
         }
 
         if( !$wasEnabled )
         {
-            $this->system( command : 'rm' , args : '-f ' . escapeshellarg( $fileSitesEnabled ) , silent : true , verbose : $verbose , sudo : true ) ;
+            $this->system( command : 'rm' , args : '-f ' . escapeshellarg( $fileSitesEnabled ) , silent : true , verbose : $verbose , sudo : $sudo ) ;
         }
 
         return ( $kept !== null ? 'its previous file is back' : 'the new file is removed' )
@@ -671,6 +687,13 @@ trait NginxTrait
         }
 
         $nginxOptions = NginxOptions::resolve( $this->nginxOptions, options: $options ) ;
+
+        // Without a directory the paths are relative, read from wherever the process stands.
+
+        if( ( $nginxOptions->dir ?? '' ) === '' )
+        {
+            throw new DirectoryException( 'The nginx directory is not set: give the "dir" option, e.g. "/etc/nginx".' ) ;
+        }
 
         $dirSitesAvailable = $nginxOptions->getSiteAvailableDirectory();
 

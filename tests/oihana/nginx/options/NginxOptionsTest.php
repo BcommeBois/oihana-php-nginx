@@ -62,4 +62,16 @@ class NginxOptionsTest extends TestCase
         $this->assertStringContainsString('-h', $string);
         $this->assertStringContainsString('-t', $string);
     }
+
+    /**
+     * nginx -s and -p take a value: a signal, a path.
+     */
+    public function testSignalAndPrefixAreWrittenWithTheirValue(): void
+    {
+        $opts = new NginxOptions();
+        $opts->signal = 'reload';
+        $opts->prefix = '/usr/local/nginx';
+
+        $this->assertSame("-p '/usr/local/nginx' -s 'reload'", (string) $opts);
+    }
 }

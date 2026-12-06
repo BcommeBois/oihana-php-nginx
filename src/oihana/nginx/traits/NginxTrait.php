@@ -20,6 +20,8 @@ use oihana\nginx\options\NginxOptions;
 
 use function oihana\core\env\isMac;
 use function oihana\files\assertDirectory;
+use function oihana\files\path\canonicalizePath;
+use function oihana\files\path\isAbsolutePath;
 use function oihana\files\path\joinPaths;
 
 /**
@@ -90,7 +92,9 @@ trait NginxTrait
      *
      * @throws DirectoryException Throws if the nginx folder not exist.
      * @throws InvalidArgumentException When the name is not a single file name.
-     * @throws RuntimeException When the file or the link cannot be written: the shell's code is the exception's.
+     * @throws RuntimeException When the link in sites-enabled leads to another file, before anything is
+     *                          written; or when the file or the link cannot be written: the shell's code
+     *                          is the exception's.
      */
     public function nginxConfigCreate
     (
@@ -105,6 +109,8 @@ trait NginxTrait
 
         $fileSitesAvailable = $paths[ static::FILE_SITES_AVAILABLE ] ;
         $fileSitesEnabled   = $paths[ static::FILE_SITES_ENABLED   ] ;
+
+        $this->nginxConfigLinkCheck( $fileSitesAvailable , $fileSitesEnabled ) ;
 
         // A file that cannot be written throws here: no link is made to it.
 
@@ -156,7 +162,9 @@ trait NginxTrait
      * @throws DirectoryException Throws if the nginx folder not exist.
      * @throws FileException
      * @throws InvalidArgumentException When the name is not a single file name.
-     * @throws RuntimeException When the file or the link cannot be removed: the shell's code is the exception's.
+     * @throws RuntimeException When the link in sites-enabled leads to another file, before anything is
+     *                          removed; or when the file or the link cannot be removed: the shell's code
+     *                          is the exception's.
      */
     public function nginxConfigDelete
     (
@@ -169,6 +177,8 @@ trait NginxTrait
 
         $fileSitesAvailable = $paths[ static::FILE_SITES_AVAILABLE ] ;
         $fileSitesEnabled   = $paths[ static::FILE_SITES_ENABLED   ] ;
+
+        $this->nginxConfigLinkCheck( $fileSitesAvailable , $fileSitesEnabled ) ;
 
         // A file that cannot be removed throws here: its link is left as it is.
 
@@ -210,6 +220,10 @@ trait NginxTrait
 
     /**
      * Checks if the Nginx configuration file exists (and optionally its symlink).
+     *
+     * With `$checkSymlink`, it says that a link of that name exists in sites-enabled, not where it
+     * leads: {@see nginxConfigCreate()}, {@see nginxConfigDelete()} and {@see nginxConfigInstall()}
+     * refuse one that leads to another file.
      *
      * @param string                  $fileName The name of the nginx config file (ex: example.com.www).
      * @param array|NginxOptions|null $options  Optional Nginx options to resolve paths.
@@ -270,8 +284,9 @@ trait NginxTrait
      *
      * @throws DirectoryException When the nginx folders do not exist.
      * @throws InvalidArgumentException When the name is not a single file name.
-     * @throws RuntimeException When nginx already refuses its configuration, refuses this file, or
-     *                          a command fails.
+     * @throws RuntimeException When the link in sites-enabled leads to another file, before nginx is
+     *                          asked; when nginx already refuses its configuration, refuses this file,
+     *                          or a command fails.
      */
     public function nginxConfigInstall
     (
@@ -287,6 +302,8 @@ trait NginxTrait
 
         $fileSitesAvailable = $paths[ static::FILE_SITES_AVAILABLE ] ;
         $fileSitesEnabled   = $paths[ static::FILE_SITES_ENABLED   ] ;
+
+        $this->nginxConfigLinkCheck( $fileSitesAvailable , $fileSitesEnabled ) ;
 
         if( !$this->nginxAccepts( $options , $verbose , $silent ) )
         {
@@ -548,6 +565,52 @@ trait NginxTrait
         {
             return false ;
         }
+    }
+
+    /**
+     * Refuses a link in sites-enabled that leads to another file than the config's own.
+     *
+     * A link of the config's name only says that it exists. One that leads to another file leaves
+     * nginx reading that file: the config is written, said in place, even accepted by `nginx -t`,
+     * and never read; and removing the link turns the other file's site off. It is said, not
+     * replaced: someone put it there.
+     *
+     * The target may be relative, as `ln -s ../sites-available/<name>` leaves it, or absolute. A
+     * relative one is read from sites-enabled; both paths are compared without their `.` and
+     * `..`, then, if they still differ, as the files they lead to. A link to the config's own path
+     * is in place even when that file does not exist yet.
+     *
+     * @throws RuntimeException When the link leads to another file.
+     */
+    protected function nginxConfigLinkCheck( string $fileSitesAvailable , string $fileSitesEnabled ) :void
+    {
+        if( !is_link( $fileSitesEnabled ) )
+        {
+            return ;
+        }
+
+        $target = (string) readlink( $fileSitesEnabled ) ;
+        $path   = isAbsolutePath( $target ) ? $target : joinPaths( dirname( $fileSitesEnabled ) , $target ) ;
+
+        if( canonicalizePath( $path ) === canonicalizePath( $fileSitesAvailable ) )
+        {
+            return ;
+        }
+
+        $real = realpath( $fileSitesEnabled ) ;
+
+        if( $real !== false && $real === realpath( $fileSitesAvailable ) )
+        {
+            return ;
+        }
+
+        throw new RuntimeException( sprintf
+        (
+            'The nginx config symlink "%s" leads to "%s", not to "%s": nothing was changed.' ,
+            $fileSitesEnabled ,
+            $target ,
+            $fileSitesAvailable
+        ) ) ;
     }
 
     /**

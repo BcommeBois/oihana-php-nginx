@@ -100,6 +100,18 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   before its link is touched. The test recorder now throws for a failure, as the real `system()`
   does, where it returned the code; the six tests that leaned on a returned code read the exception
   instead, and the four service commands have one more case each.
+- **A link that leads to another file is refused, not said to be in place.** `nginxConfigCreate()`
+  only asked whether a link of the config's name existed in `sites-enabled`, never where it led.
+  One leading to another file left nginx reading that file: the new config was written, said
+  `already in place`, and never read — and `nginxConfigInstall()` had `nginx -t` test the other
+  file, accept it, and reload. `nginxConfigDelete()` removed such a link, turning the other file's
+  site off. All three now refuse it with a `RuntimeException` that says where the link leads,
+  before anything is written, removed or asked of nginx. The link is not replaced: someone put it
+  there. A relative target (`../sites-available/<name>`, as `ln -s` is often given) is read from
+  `sites-enabled`; both paths are compared without their `.` and `..`, then as the files they
+  lead to, so an nginx directory reached through another link passes too. A link to the config's
+  own name passes even before its file exists. `nginxConfigExists()` does not change: its
+  documentation says it checks that a link exists, not where it leads.
 - **`nginxConfigCreate()` hands the shell its link between single quotes.** The vhost was enabled by
   `ln -s <file> <link>` with both paths pasted as they were: measured on a test machine, a `;` in
   the file name ended the line, and the rest of the name ran as root. Read by the shell, the line

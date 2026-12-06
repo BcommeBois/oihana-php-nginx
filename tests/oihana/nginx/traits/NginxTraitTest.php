@@ -201,6 +201,84 @@ final class NginxTraitTest extends TestCase
     }
 
     /**
+     * As `ln -s ../sites-available/<name>` leaves it: most links of a server are written so.
+     *
+     * @throws DirectoryException
+     */
+    public function testCreateTakesARelativeLinkToItsFileAsInPlace() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+        symlink( '../sites-available/example.com' , $this->enabled( 'example.com' ) ) ;
+
+        $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , verbose : true ) ;
+
+        $this->assertSame( [ [ 'makeFile' , $this->available( 'example.com' ) , 'server {}' , true ] ] , $this->nginx->calls ) ;
+        $this->assertSame
+        (
+            [ 'info' , sprintf( '[✓] The nginx config symlink "%s" is already in place.' , $this->enabled( 'example.com' ) ) ] ,
+            $this->nginx->messages[ 1 ]
+        ) ;
+    }
+
+    /**
+     * The file is about to be written: a link to its name, even broken, is the one it needs.
+     *
+     * @throws DirectoryException
+     */
+    public function testCreateTakesABrokenRelativeLinkToItsNameAsInPlace() :void
+    {
+        symlink( '../sites-available/example.com' , $this->enabled( 'example.com' ) ) ;
+
+        $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' ) ;
+
+        $this->assertSame( [ [ 'makeFile' , $this->available( 'example.com' ) , 'server {}' , true ] ] , $this->nginx->calls ) ;
+    }
+
+    /**
+     * The nginx directory reached through a link of its own: the paths differ, the file is the same.
+     *
+     * @throws DirectoryException
+     */
+    public function testCreateTakesALinkReachedThroughAnotherPathAsInPlace() :void
+    {
+        $alias = $this->root . '/alias' ;
+
+        symlink( $this->root , $alias ) ;
+        touch( $this->available( 'example.com' ) ) ;
+        symlink( $this->available( 'example.com' ) , $this->enabled( 'example.com' ) ) ;
+
+        $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , [ 'dir' => $alias ] ) ;
+
+        $this->assertSame( [ [ 'makeFile' , $alias . '/sites-available/example.com' , 'server {}' , true ] ] , $this->nginx->calls ) ;
+    }
+
+    /**
+     * nginx would go on reading the other file, and the new one would be said in place.
+     *
+     * @throws DirectoryException
+     */
+    public function testCreateRefusesALinkToAnotherFile() :void
+    {
+        touch( $this->available( 'other.com' ) ) ;
+        symlink( '../sites-available/other.com' , $this->enabled( 'example.com' ) ) ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , verbose : true ) ) ;
+
+        $this->assertSame
+        (
+            sprintf
+            (
+                'The nginx config symlink "%s" leads to "../sites-available/other.com", not to "%s": nothing was changed.' ,
+                $this->enabled( 'example.com' ) ,
+                $this->available( 'example.com' )
+            ) ,
+            $thrown->getMessage()
+        ) ;
+        $this->assertSame( [] , $this->nginx->calls , 'Nothing is written.' ) ;
+        $this->assertSame( [] , $this->nginx->messages ) ;
+    }
+
+    /**
      * @throws DirectoryException
      */
     public function testCreateSaysNothingOfALinkAlreadyThereWhenTheFileFails() :void
@@ -425,6 +503,23 @@ final class NginxTraitTest extends TestCase
         $this->assertSame( [] , $this->nginx->messages ) ;
     }
 
+    /**
+     * Removing it would turn the other file's site off.
+     *
+     * @throws DirectoryException
+     */
+    public function testDeleteRefusesALinkToAnotherFile() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+        touch( $this->available( 'other.com' ) ) ;
+        symlink( $this->available( 'other.com' ) , $this->enabled( 'example.com' ) ) ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigDelete( 'example.com' ) ) ;
+
+        $this->assertStringContainsString( 'leads to "' . $this->available( 'other.com' ) . '"' , $thrown->getMessage() ) ;
+        $this->assertSame( [] , $this->nginx->calls , 'Nothing is removed.' ) ;
+    }
+
     public function testDeleteRefusesAMissingDirectory() :void
     {
         rmdir( $this->root . '/sites-enabled' ) ;
@@ -592,6 +687,22 @@ final class NginxTraitTest extends TestCase
         }
 
         $this->fail( 'A name with a "/" was accepted.' ) ;
+    }
+
+    /**
+     * `nginx -t` would test the other file, accept it, and nginx reload: all would look done.
+     *
+     * @throws DirectoryException
+     */
+    public function testInstallRefusesALinkToAnotherFileBeforeAskingNginx() :void
+    {
+        touch( $this->available( 'other.com' ) ) ;
+        symlink( '../sites-available/other.com' , $this->enabled( 'example.com' ) ) ;
+
+        $thrown = $this->thrown( fn() => $this->nginx->nginxConfigInstall( 'example.com' , 'server {}' ) ) ;
+
+        $this->assertStringContainsString( 'leads to "../sites-available/other.com"' , $thrown->getMessage() ) ;
+        $this->assertSame( [] , $this->nginx->calls , 'nginx is not even asked.' ) ;
     }
 
     // --------------------------------------------------------------------------- the file name

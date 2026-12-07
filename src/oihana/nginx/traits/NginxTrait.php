@@ -114,6 +114,10 @@ trait NginxTrait
 
         $this->nginxConfigLinkCheck( $fileSitesAvailable , $fileSitesEnabled ) ;
 
+        // Asked before the writing, so the message says whether a file was replaced.
+
+        $existed = is_file( $fileSitesAvailable ) ;
+
         // A file that cannot be written throws here: no link is made to it.
 
         $this->makeFile
@@ -126,7 +130,11 @@ trait NginxTrait
 
         if( $verbose )
         {
-            $this->info( sprintf( '[✓] The nginx config file "%s" is created.' , $fileSitesAvailable ) ) ;
+            $this->info( sprintf
+            (
+                $existed ? '[✓] The nginx config file "%s" is rewritten.' : '[✓] The nginx config file "%s" is created.' ,
+                $fileSitesAvailable
+            ) ) ;
         }
 
         $linked = is_link( $fileSitesEnabled ) ;

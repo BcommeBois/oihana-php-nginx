@@ -87,6 +87,11 @@ and follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The file message says whether a file was replaced.** With `verbose`, `nginxConfigCreate()`
+  said `The nginx config file "…" is created.` over a file that was already there, and that it
+  replaced — `nginxConfigInstall()` included, which writes through it. It now looks before writing,
+  and says `The nginx config file "…" is rewritten.` when the file existed. The commands asked for
+  and the code returned are the same.
 - **The link messages say what happened to the link.** With `verbose`, `nginxConfigCreate()` said
   `The nginx config symlink "…" is created.` when the link was already there and nothing was
   created: it was repeating the result of writing the file. `nginxConfigDelete()` did the same

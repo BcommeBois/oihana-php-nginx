@@ -192,11 +192,33 @@ final class NginxTraitTest extends TestCase
         $this->assertSame
         (
             [
-                [ 'info' , sprintf( '[✓] The nginx config file "%s" is created.' , $this->available( 'example.com' ) ) ] ,
+                [ 'info' , sprintf( '[✓] The nginx config file "%s" is rewritten.' , $this->available( 'example.com' ) ) ] ,
                 [ 'info' , sprintf( '[✓] The nginx config symlink "%s" is already in place.' , $this->enabled( 'example.com' ) ) ] ,
             ] ,
             $this->nginx->messages ,
-            'Nothing was created: the link was there.'
+            'Nothing was created: the file and the link were there.'
+        ) ;
+    }
+
+    /**
+     * A file already there is replaced, not created: the message said `is created` over a file
+     * that had served for months.
+     *
+     * @throws DirectoryException
+     */
+    public function testCreateSaysAFileAlreadyThereIsRewritten() :void
+    {
+        touch( $this->available( 'example.com' ) ) ;
+
+        $this->nginx->nginxConfigCreate( 'example.com' , 'server {}' , verbose : true ) ;
+
+        $this->assertSame
+        (
+            [
+                [ 'info' , sprintf( '[✓] The nginx config file "%s" is rewritten.' , $this->available( 'example.com' ) ) ] ,
+                [ 'info' , sprintf( '[✓] The nginx config symlink "%s" is created.' , $this->enabled( 'example.com' ) ) ] ,
+            ] ,
+            $this->nginx->messages
         ) ;
     }
 
